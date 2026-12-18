@@ -14,7 +14,6 @@ class WorkerPool {
   constructor(workerPath, numWorkers) {
     this.idleWorkers = [];
     this.queue = [];
-    
     for (let i = 0; i < numWorkers; i++) {
       const worker = new Worker(workerPath);
       this.idleWorkers.push(worker);
@@ -30,16 +29,13 @@ class WorkerPool {
 
   processNext() {
     if (this.queue.length === 0 || this.idleWorkers.length === 0) return;
-
     const { task, resolve, reject } = this.queue.shift();
     const worker = this.idleWorkers.shift();
 
-    // Cria listeners únicos para esta execução
     const onMessage = (msg) => {
       worker.removeListener('error', onError);
-      this.idleWorkers.push(worker); // Devolve o worker pro pool
-      this.processNext(); // Roda a próxima fila
-      
+      this.idleWorkers.push(worker); 
+      this.processNext(); 
       if (msg.success) resolve(msg.result);
       else reject(new Error(msg.error));
     };
@@ -53,85 +49,96 @@ class WorkerPool {
 
     worker.once('message', onMessage);
     worker.once('error', onError);
-
-    // Envia a tarefa para o worker agir
     worker.postMessage(task);
   }
 }
 
-// Inicia 2 threads em background
 const workerPool = new WorkerPool(path.join(__dirname, 'imageWorker.js'), 2);
 
-// ─── COMPILAÇÃO INDIVIDUAL DO CARD / ELEMENTAL ───────────────────
 async function buildIndividualCard(variantName, categoryCode, categoryName, sourceFilename, outputFilename = null, includeBackground = false) {
-  // Passa a tarefa para o worker
   const result = await workerPool.runTask({
     action: 'buildCard',
     payload: { variantName, categoryCode, categoryName, sourceFilename, outputFilename, includeBackground }
   });
 
-  // Se não tem outputFilename, significa que pedimos a imagem em memória (Buffer)
-  // O Worker envia um Uint8Array pela ponte de comunicação, então forçamos a conversão de volta para Buffer para o Telegram aceitar.
-  if (!outputFilename) {
-    return Buffer.from(result);
-  }
-
-  return result; // Se tiver outputFilename, ele retorna apenas a string do caminho do arquivo salvo
+  if (!outputFilename) return Buffer.from(result);
+  return result; 
 }
 
 // ─── ORQUESTRAÇÃO DO MOSAICO ─────────────────────────────────
-async function baseMosaicGenerator(userId, isMissing = false, validCategoryCodes = null) {
-  const [ownedVariantIds, allVariants] = await Promise.all([
+// ─── ORQUESTRAÇÃO DO MOSAICO ─────────────────────────────────
+async function baseMosaicGenerator(userId, isMissing = false, validCategoryCodes = null, validSpriteIds = null) {
+  // Agora buscamos também os IDs dominados para exibir a coroa no Card View
+  const [ownedVariantIds, dominatedVariantIds, allVariants] = await Promise.all([
     collectionDb.getUserCollectionIds(userId),
+    collectionDb.getUserDominatedIds(userId),
     catalogDb.getAllVariants()
   ]);
 
-  // (Sua lógica original de filtro permanece igual)
+  // Detector de Layout: Se a busca for exatamente 1 Sprite e Nenhuma Categoria específica
+  const isSingleSpriteMode = (validSpriteIds && validSpriteIds.length === 1 && (!validCategoryCodes || validCategoryCodes.length === 0));
+
   let variantsToProcess = allVariants.filter(v => {
     const hasVariant = ownedVariantIds.has(v.id_elemental_variant);
     const active = v.is_active === 1;
     const matchStatus = isMissing ? !hasVariant : true;
     
-    let matchCategory = true;
-    if (validCategoryCodes && validCategoryCodes.length > 0) {
-      matchCategory = validCategoryCodes.includes(v.category_code);
+    let matchFilter = true;
+    if (validCategoryCodes && validSpriteIds) {
+      matchFilter = validCategoryCodes.includes(v.category_code) && validSpriteIds.includes(v.fk_id_sprite);
+    } else if (validCategoryCodes) {
+      matchFilter = validCategoryCodes.includes(v.category_code);
+    } else if (validSpriteIds) {
+      matchFilter = validSpriteIds.includes(v.fk_id_sprite);
     }
     
     v.hasVariant = hasVariant;
-    return active && matchStatus && matchCategory && v.image;
+    v.isDominated = dominatedVariantIds.has(v.id_elemental_variant); // Adiciona status de dominação
+    return active && matchStatus && matchFilter && v.image;
   });
 
   if (variantsToProcess.length === 0) return null;
 
-  const grouped = {};
-  for (const v of variantsToProcess) {
-    const code = (v.category_code || 'basic').toLowerCase();
-    if (!grouped[code]) {
-      grouped[code] = { code, name: v.category_name, order: v.category_order || 99, items: [] };
-    }
-    grouped[code].items.push(v);
-  }
+  let bandLayouts = [];
 
-  const sortedCategoryCodes = Object.keys(grouped).sort((a, b) => grouped[a].order - grouped[b].order);
-  
-  const bandLayouts = sortedCategoryCodes.map(code => {
-    const band = grouped[code];
-    band.items.sort((a, b) => {
-      const nameA = (a.sprite_name || '').toLowerCase();
-      const nameB = (b.sprite_name || '').toLowerCase();
-      return nameA.localeCompare(nameB);
+  // ROTEADOR DE DADOS: Escolhe como empacotar os dados para o mosaicBuilder
+  if (isSingleSpriteMode) {
+    variantsToProcess.sort((a, b) => (a.category_order || 99) - (b.category_order || 99));
+    bandLayouts = [{
+      isSpriteMode: true,
+      spriteName: variantsToProcess[0].sprite_name,
+      items: variantsToProcess
+    }];
+  } else {
+    const grouped = {};
+    for (const v of variantsToProcess) {
+      const code = (v.category_code || 'basic').toLowerCase();
+      if (!grouped[code]) {
+        grouped[code] = { code, name: v.category_name, order: v.category_order || 99, items: [] };
+      }
+      grouped[code].items.push(v);
+    }
+
+    const sortedCategoryCodes = Object.keys(grouped).sort((a, b) => grouped[a].order - grouped[b].order);
+    bandLayouts = sortedCategoryCodes.map(code => {
+      const band = grouped[code];
+      band.items.sort((a, b) => {
+        const nameA = (a.sprite_name || '').toLowerCase();
+        const nameB = (b.sprite_name || '').toLowerCase();
+        return nameA.localeCompare(nameB);
+      });
+      return band;
     });
-    return band;
-  });
+  }
 
   const outputDir = path.join(IMAGES_BASE, 'temp_mosaics');
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
 
   const prefix = isMissing ? 'missing' : 'collection';
-  const filterSufix = (validCategoryCodes && validCategoryCodes.length > 0) ? `_${validCategoryCodes.join('_')}` : '';
-  const outputPath = path.join(outputDir, `${prefix}_${userId}${filterSufix}.jpg`);
+  const filterSufixCat = validCategoryCodes ? `_cat${validCategoryCodes.join('_')}` : '';
+  const filterSufixSpr = validSpriteIds ? `_spr${validSpriteIds.join('_')}` : '';
+  const outputPath = path.join(outputDir, `${prefix}_${userId}${filterSufixCat}${filterSufixSpr}.jpg`);
 
-  // Despacha o processamento pesado para o worker
   await workerPool.runTask({
     action: 'buildMosaic',
     payload: { bandLayouts, outputPath, validCategoryCodes }
@@ -140,12 +147,26 @@ async function baseMosaicGenerator(userId, isMissing = false, validCategoryCodes
   return outputPath;
 }
 
-async function generateCollectionMosaic(userId, validCategoryCodes = null) {
-  return await baseMosaicGenerator(userId, false, validCategoryCodes);
+async function generateCollectionMosaic(userId, validCategoryCodes = null, validSpriteIds = null) {
+  return await baseMosaicGenerator(userId, false, validCategoryCodes, validSpriteIds);
 }
 
-async function generateMissingMosaic(userId, validCategoryCodes = null) {
-  return await baseMosaicGenerator(userId, true, validCategoryCodes);
+async function generateMissingMosaic(userId, validCategoryCodes = null, validSpriteIds = null) {
+  return await baseMosaicGenerator(userId, true, validCategoryCodes, validSpriteIds);
+}
+
+module.exports = {
+  buildIndividualCard,
+  generateCollectionMosaic,
+  generateMissingMosaic
+};
+// Assinaturas Atualizadas
+async function generateCollectionMosaic(userId, validCategoryCodes = null, validSpriteIds = null) {
+  return await baseMosaicGenerator(userId, false, validCategoryCodes, validSpriteIds);
+}
+
+async function generateMissingMosaic(userId, validCategoryCodes = null, validSpriteIds = null) {
+  return await baseMosaicGenerator(userId, true, validCategoryCodes, validSpriteIds);
 }
 
 module.exports = {

@@ -14,15 +14,18 @@ module.exports = {
     { name: 'agradecer', register: require('./commands/agradecer') },
     { name: 'ajuda', register: require('./commands/ajuda') },
     { name: 'comparar', register: require('./commands/comparar') },
-    { name: 'addcapa', register: require('./commands/addCapa') }, // Removida a duplicação do addcapa
+    { name: 'addcapa', register: require('./commands/addCapa') },
     { name: 'jardim', aliases: ['garden'], register: require('./commands/jardim') }
   ],
   admin: [
     { name: 'configElemental', register: require('./commands/configElemental') },
+    { name: 'configElementalTemporada', register: require('./commands/configElemental_temporada') },
+    { name: 'configElementalSprite', register: require('./commands/configElemental_sprite') },
+    
     { name: 'addtemporada', register: require('./commands/addTemporada') },
     { name: 'buildcards', register: require('./commands/buildCards') },
     { name: 'addelemental', register: require('./commands/addElemental') },
     { name: 'addcapaglobal', register: require('./commands/addCapa') },
-    { name: 'configmosaico', register: require('./commands/configMosaico') },
+    { name: 'setui', aliases: ['uimosaico', 'configmosaico'], register: require('./commands/setui') }
   ]
 };

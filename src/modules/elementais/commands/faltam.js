@@ -6,7 +6,7 @@ const catalogDb = require('../db/catalogDb');
 const collectionDb = require('../db/collectionDb');
 const uiService = require('../services/uiService');
 const imageService = require('../services/imageService');
-const { sendErrorLog } = require('../../../utils/logger'); // Import do logger adicionado
+const { sendErrorLog } = require('../../../utils/logger');
 
 module.exports = (bot) => {
   bot.command('faltam', async (ctx) => {
@@ -18,14 +18,13 @@ module.exports = (bot) => {
     let tempMsg;
     try {
       tempMsg = await ctx.reply(
-        '⏳ <b>Analisando sua jornada...</b>\n\nA geração da imagem pode demorar um pouco. O bot fará isso em background e enviará em instantes!',
+        '⏳ <b>Analisando a sua jornada...</b>\n\nA geração da imagem pode demorar um pouco. O bot fará isso em background e enviará em instantes!',
         { parse_mode: 'HTML', reply_to_message_id: replyId }
       );
 
       await ensureUser(userIdStr, 1, { first_name: ctx.from.first_name, username: ctx.from.username });
       if (ctx.chat.type !== 'private') await ensureBotGroup(ctx.chat.id.toString(), ctx.chat.title || 'Grupo');
 
-      // Execução em background para evitar Timeout
       runMissingInBackground(ctx, userIdStr, userName, replyId, args, tempMsg).catch(err => {
         console.error('[BACKGROUND ERROR] /faltam:', err);
       });
@@ -33,7 +32,6 @@ module.exports = (bot) => {
     } catch (error) {
       console.error('[ERROR] /faltam:', error);
       await sendErrorLog(ctx, 'Falha inicial no comando /faltam', error);
-      await ctx.reply('❌ Ocorreu um erro inesperado. O problema foi registrado e será corrigido em breve.', { reply_to_message_id: replyId });
     }
   });
 
@@ -45,37 +43,55 @@ module.exports = (bot) => {
         catalogDb.getAllVariants()
       ]);
 
-      let validCategoryCodes = null;
+      let validCategoryCodes = new Set();
+      let validSpriteIds = new Set();
       let ignoredArgs = [];
       let filteredNames = [];
 
+      // MOTOR DE BUSCA (Idêntico ao colecao.js)
       if (args.length > 0) {
-        validCategoryCodes = [];
         const matchedArgs = new Set();
 
-        for (const cat of categories) {
-          const catCode = cat.code.toLowerCase();
-          const catName = cat.name.toLowerCase();
-          const match = args.find(arg => catCode.includes(arg) || catName.includes(arg) || arg.includes(catCode) || arg.includes(catName.substring(0, 5)));
-
-          if (match) {
-            validCategoryCodes.push(cat.code);
-            filteredNames.push(cat.name);
-            matchedArgs.add(match);
+        for (const arg of args) {
+          for (const cat of categories) {
+            const catCode = cat.code.toLowerCase();
+            const catName = cat.name.toLowerCase();
+            if (catCode === arg || catName === arg || catCode.includes(arg) || catName.includes(arg)) {
+              validCategoryCodes.add(cat.code);
+              if (!filteredNames.includes(cat.name)) filteredNames.push(cat.name);
+              matchedArgs.add(arg);
+            }
+          }
+          for (const v of allVariants) {
+            const sprName = (v.sprite_name || '').toLowerCase();
+            const sprSlug = (v.slug || '').toLowerCase();
+            if (sprSlug === arg || sprName === arg || sprName.includes(arg) || sprSlug.includes(arg)) {
+              validSpriteIds.add(v.fk_id_sprite);
+              if (!filteredNames.includes(v.sprite_name)) filteredNames.push(v.sprite_name);
+              matchedArgs.add(arg);
+            }
           }
         }
-
         ignoredArgs = args.filter(arg => !matchedArgs.has(arg));
+      }
 
-        if (validCategoryCodes.length === 0) {
-          await ctx.telegram.deleteMessage(ctx.chat.id, tempMsg.message_id).catch(() => {});
-          return await ctx.reply(`❌ Nenhuma categoria válida encontrada para: <b>${args.join(', ')}</b>.`, { parse_mode: 'HTML', reply_to_message_id: replyId });
-        }
+      const arrCatCodes = validCategoryCodes.size > 0 ? Array.from(validCategoryCodes) : null;
+      const arrSpriteIds = validSpriteIds.size > 0 ? Array.from(validSpriteIds) : null;
+
+      if (args.length > 0 && !arrCatCodes && !arrSpriteIds) {
+        await ctx.telegram.deleteMessage(ctx.chat.id, tempMsg.message_id).catch(() => {});
+        return await ctx.reply(`❌ Nenhum filtro válido encontrado para: <b>${args.join(', ')}</b>.`, { parse_mode: 'HTML', reply_to_message_id: replyId });
       }
 
       let missingActiveVariants = allVariants.filter(v => v.is_active === 1 && !ownedIds.has(v.id_elemental_variant));
-      if (validCategoryCodes) {
-        missingActiveVariants = missingActiveVariants.filter(v => validCategoryCodes.includes(v.category_code));
+      
+      // Filtro Cruzado
+      if (arrCatCodes && arrSpriteIds) {
+        missingActiveVariants = missingActiveVariants.filter(v => arrCatCodes.includes(v.category_code) && arrSpriteIds.includes(v.fk_id_sprite));
+      } else if (arrCatCodes) {
+        missingActiveVariants = missingActiveVariants.filter(v => arrCatCodes.includes(v.category_code));
+      } else if (arrSpriteIds) {
+        missingActiveVariants = missingActiveVariants.filter(v => arrSpriteIds.includes(v.fk_id_sprite));
       }
 
       const missingCount = missingActiveVariants.length;
@@ -83,8 +99,8 @@ module.exports = (bot) => {
       if (missingCount === 0) {
         await ctx.telegram.deleteMessage(ctx.chat.id, tempMsg.message_id).catch(() => {});
         return await ctx.reply(
-          validCategoryCodes
-            ? `🏆 <b>Incrível, ${userName}!</b> Você já possui todos os elementais da(s) categoria(s) <b>${filteredNames.join(', ').toUpperCase()}</b>!`
+          (arrCatCodes || arrSpriteIds)
+            ? `🏆 <b>Incrível, ${userName}!</b> Você já possui todos os elementais do filtro: <b>${filteredNames.join(', ').toUpperCase()}</b>!`
             : `🏆 <b>Incrível, ${userName}! Parabéns!</b>\n\nVocê já obteve 100% dos elementais ativos no momento!\n\nAjude os demais membros da comunidade a completarem as suas coleções! 🤝`,
           { parse_mode: 'HTML', reply_to_message_id: replyId }
         );
@@ -93,32 +109,26 @@ module.exports = (bot) => {
       const categoryLines = [];
       for (const cat of categories) {
         if (cat.is_active !== 1) continue;
-        if (validCategoryCodes && !validCategoryCodes.includes(cat.code)) continue;
-
-        const variants = await catalogDb.getVariantsByCategory(cat.id_elemental_category);
-        const ownedActive = variants.filter(v => v.is_active === 1 && ownedIds.has(v.id_elemental_variant)).length;
-        const totalActive = variants.filter(v => v.is_active === 1).length;
-        const missingActive = totalActive - ownedActive;
-
-        if (missingActive > 0) {
-          categoryLines.push(`${uiService.catEmoji(cat.code)} <b>${cat.name}</b>: <i>Faltam ${missingActive}</i>`);
+        const missingInCat = missingActiveVariants.filter(v => v.fk_id_category === cat.id_elemental_category).length;
+        if (missingInCat > 0) {
+          categoryLines.push(`${uiService.catEmoji(cat.code)} <b>${cat.name}</b>: <i>Faltam ${missingInCat}</i>`);
         }
       }
 
-      const titulo = validCategoryCodes ? `🎯 <b>Faltam para ${userName} (${filteredNames.join(', ').toUpperCase()})</b>` : `🎯 <b>O que falta para ${userName}</b>`;
+      const cleanNames = filteredNames.map(n => n.charAt(0).toUpperCase() + n.slice(1));
+      const titulo = (arrCatCodes || arrSpriteIds) ? `🎯 <b>Faltam para ${userName} (${cleanNames.join(', ')})</b>` : `🎯 <b>O que falta para ${userName}</b>`;
       let textLegenda = `${titulo}\n\n${categoryLines.join('\n')}\n\n<i>Total: Ainda faltam ${missingCount} sprite(s) ativo(s).</i>`;
       
       if (ignoredArgs.length > 0) textLegenda += `\n<tg-spoiler>Ignorados: ${ignoredArgs.join(', ')}</tg-spoiler>`;
 
       const replyOptions = { parse_mode: 'HTML', caption: textLegenda, reply_to_message_id: replyId };
-      const mosaicPath = await imageService.generateMissingMosaic(userIdStr, validCategoryCodes);
+      const mosaicPath = await imageService.generateMissingMosaic(userIdStr, arrCatCodes, arrSpriteIds);
 
       await ctx.telegram.deleteMessage(ctx.chat.id, tempMsg.message_id).catch(() => {});
 
       if (mosaicPath && fs.existsSync(mosaicPath)) {
         const stats = fs.statSync(mosaicPath);
         const isDocument = stats.size > 10 * 1024 * 1024;
-        
         await uiService.sendDocumentOrPhoto(ctx, mosaicPath, replyOptions, isDocument, userIdStr);
         fs.unlinkSync(mosaicPath);
       } else {

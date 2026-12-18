@@ -1,0 +1,36 @@
+{
+  "global": {
+    "escurecimentoFundoGeral": 5,
+    "faltaBrilho": 20,
+    "faltaOpacidade": 0.4,
+    "escalaFinal": 1,
+    "escalaSprite": 0.85,
+    "margemExterna": 50,
+    "espacoEntreItens": 15,
+    "espacoEntreLinhas": 35,
+    "espacoGrid": 15,
+    "maxCols": 12,
+    "intensidadeGradiente": 90,
+    "paddingCartasEsq": 15,
+    "paddingCartasDir": 20,
+    "corFundoGeral": "#05070D"
+  },
+  "categorias": {
+    "basico": {
+      "gradientePainel": "#5B6C8E",
+      "corBorda": "#CBD2DE"
+    },
+    "hacker": {
+      "gradientePainel": "#444EBC",
+      "corBorda": "#A2AEF0"
+    },
+    "cacador": {
+      "gradientePainel": "#821D9A",
+      "corBorda": "#D77CE1"
+    },
+    "gout": {
+      "gradientePainel": "#DF9112",
+      "corBorda": "#F35637"
+    }
+  }
+}

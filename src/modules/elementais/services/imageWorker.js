@@ -48,9 +48,8 @@ parentPort.on('message', async (task) => {
       parentPort.postMessage({ success: true, result: outputPath });
     }
   } catch (error) {
-    // parentPort.postMessage({ success: false, error: error.message });
-    console.error('[ERROR] /comando:', error);
-      await sendErrorLog(ctx, 'Falha na execução do comando /comando', error);
-      await ctx.reply('❌ Ocorreu um erro inesperado. O problema foi registrado e será corrigido em breve.', { reply_to_message_id: replyId });
+    console.error('[WORKER ERROR]:', error);
+    // Devolve o erro para a thread principal, não tenta usar ctx aqui
+    parentPort.postMessage({ success: false, error: error.message });
   }
 });

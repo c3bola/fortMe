@@ -29,6 +29,16 @@ async function downloadFile(url, dest) {
   });
 }
 
+// Sanitização robusta para evitar lixo no nome do arquivo
+function generateSafeSlug(text) {
+  return text.toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
 module.exports = (bot) => {
   bot.command(['addelemental', 'setelemental'], async (ctx) => {
     const replyId = ctx.message?.message_id;
@@ -50,7 +60,7 @@ module.exports = (bot) => {
       if (!hasMedia || !rawText.includes('Nome:')) {
         return ctx.reply(
           '📝 <b>Como registrar um novo Elemental:</b>\n\n' +
-          '1. Envie a imagem do sprite (preferencialmente como <b>ARQUIVO</b> para manter a transparência) com a legenda estruturada:\n' +
+          '1. Envie a imagem do sprite (preferencialmente como <b>ARQUIVO</b>) com a legenda estruturada:\n' +
           '<code>Nome: Moita\nCategoria: Básico\nLocal: No chão\nCusto: 0\nChance: 0\nDica: Gera um Arbusto...</code>\n\n' +
           '2. <b>Responda</b> a essa mensagem com o comando: <code>/addelemental</code>',
           { parse_mode: 'HTML', reply_to_message_id: replyId }
@@ -59,29 +69,29 @@ module.exports = (bot) => {
 
       const statusMsg = await ctx.reply('⏳ Analisando dados...', { reply_to_message_id: replyId });
 
-      const nomeMatch = rawText.match(/Nome:\s*(.+)/i);
-      const catMatch = rawText.match(/Categoria:\s*(.+)/i);
-      const localMatch = rawText.match(/Local:\s*(.+)/i);
+      const nomeMatch = rawText.match(/Nome:\s*([^\n]+)/i);
+      const catMatch = rawText.match(/Categoria:\s*([^\n]+)/i);
+      const localMatch = rawText.match(/Local:\s*([^\n]+)/i);
       const custoMatch = rawText.match(/Custo:\s*(\d+)/i);
       const chanceMatch = rawText.match(/Chance:\s*([\d.]+)/i);
-      const dicaMatch = rawText.match(/Dica:\s*(.+)/i);
+      const dicaMatch = rawText.match(/Dica:\s*([^\n]+)/i);
 
       if (!nomeMatch || !catMatch || !localMatch || !custoMatch || !chanceMatch) {
         return ctx.telegram.editMessageText(ctx.chat.id, statusMsg.message_id, undefined, '❌ <b>Legenda mal formatada.</b>', { parse_mode: 'HTML' });
       }
 
       const name = nomeMatch[1].trim();
-      const catInput = catMatch[1].trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const catInput = generateSafeSlug(catMatch[1]);
       const location = localMatch[1].trim();
-      const cost = parseInt(custoMatch[1]);
-      const chance = parseFloat(chanceMatch[1]);
+      const cost = parseInt(custoMatch[1]) || 0;
+      const chance = parseFloat(chanceMatch[1]) || 0;
       const description = dicaMatch ? dicaMatch[1].trim() : '';
-      const slug = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '-');
+      const slug = generateSafeSlug(name);
 
       const categories = await catalogDb.getAllCategories();
       const category = categories.find(c => {
-        const dbCode = (c.code || '').toLowerCase().trim();
-        const dbName = (c.name || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        const dbCode = generateSafeSlug(c.code || '');
+        const dbName = generateSafeSlug(c.name || '');
         return dbCode === catInput || dbName === catInput;
       });
 
@@ -101,6 +111,7 @@ module.exports = (bot) => {
         targetFileId = repliedMessage.photo[repliedMessage.photo.length - 1].file_id;
       }
 
+      // Download obrigatório para garantir o arquivo físico local
       const fileLink = await ctx.telegram.getFileLink(targetFileId);
       const rawFileName = `${slug}_${category.code}.png`;
       const originalPath = path.join(IMAGES_BASE, 'sprite_original', rawFileName);
@@ -123,6 +134,8 @@ module.exports = (bot) => {
 
         await ctx.telegram.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(()=>{});
 
+        // Se por acaso a imagem antiga for um File ID do Telegram, renderiza no preview, 
+        // mas a ação de Gerar Novamente vai corrigir isso no banco limpando o ID.
         let cardPath = existingVariant.image ? path.join(IMAGES_BASE, path.basename(existingVariant.image)) : null;
         if (existingVariant.telegram_file_id) {
            return ctx.replyWithPhoto(existingVariant.telegram_file_id, { caption, parse_mode: 'HTML', reply_markup: keyboard, reply_to_message_id: replyId });
@@ -143,13 +156,14 @@ module.exports = (bot) => {
       const outputFilename = `${slug}_${category.code}.png`;
       const compiledCardPath = await imageService.buildIndividualCard(name, category.code, category.name, rawFileName, outputFilename);
 
+      // Trava de segurança: Garante que NUNCA será um ID do Telegram na coluna image
       const finalRelativePath = `elementais/${outputFilename}`;
       const variantId = await catalogDb.createVariant(sprite.id_elemental_sprite, category.id_elemental_category, location, cost, chance, finalRelativePath);
 
       let currentSeason = await seasonDb.getCurrentSeason();
       if (currentSeason) await seasonDb.linkVariantToSeason(currentSeason.id_season, variantId, 1);
 
-      await finishAddFlow(ctx, variantId, sprite, category, currentSeason, cost, chance, compiledCardPath, name, statusMsg.message_id);
+      await finishAddFlow(ctx, variantId, sprite, category, currentSeason, cost, chance, compiledCardPath, name, finalRelativePath, statusMsg.message_id);
 
     } catch (error) {
       console.error('[ERROR] /addelemental:', error.message);
@@ -170,14 +184,17 @@ module.exports = (bot) => {
 
       const outputFilename = `${data.slug}_${data.category.code}.png`;
       const compiledCardPath = await imageService.buildIndividualCard(data.name, data.category.code, data.category.name, data.rawFileName, outputFilename);
+      
+      // Construção do caminho cravada no código
       const finalRelativePath = `elementais/${outputFilename}`;
 
+      // O comando updateVariantData atualiza a imagem e anula o telegram_file_id
       await catalogDb.updateVariantData(data.variantId, data.location, data.cost, data.chance, finalRelativePath);
       await catalogDb.updateSpriteDescription(data.spriteId, data.description);
 
       await ctx.deleteMessage().catch(()=>{});
       let currentSeason = await seasonDb.getCurrentSeason();
-      await finishAddFlow(ctx, data.variantId, { id_elemental_sprite: data.spriteId, name: data.name }, data.category, currentSeason, data.cost, data.chance, compiledCardPath, data.name, null);
+      await finishAddFlow(ctx, data.variantId, { id_elemental_sprite: data.spriteId, name: data.name }, data.category, currentSeason, data.cost, data.chance, compiledCardPath, data.name, finalRelativePath, null);
 
     } catch (err) {
       console.error('[ERRO REGEN]', err);
@@ -214,8 +231,8 @@ module.exports = (bot) => {
     }
   });
 
-  async function finishAddFlow(ctx, variantId, sprite, category, currentSeason, cost, chance, compiledCardPath, name, msgIdToEdit) {
-      const isActive = true; // A variante acabou de ser vinculada
+  async function finishAddFlow(ctx, variantId, sprite, category, currentSeason, cost, chance, compiledCardPath, name, finalRelativePath, msgIdToEdit) {
+      const isActive = true;
       const statusText = isActive ? '✅ Ativo' : '❌ Inativo';
 
       const logKeyboard = {
@@ -240,7 +257,13 @@ module.exports = (bot) => {
         }
       }
 
-      const successText = `✅ <b>Elemental Processado com Sucesso!</b>\n\n• <b>Personagem:</b> ${sprite.name}\n• <b>Categoria:</b> ${category.name}\n• <b>Temporada:</b> ${currentSeason ? currentSeason.name : 'Nenhuma'}\n• <b>Custo:</b> ${cost} | <b>Chance:</b> ${chance}%\n\n<i>O card foi gerado e salvo em disco.</i>`;
+      // Adicionada a auditoria do Caminho Físico no painel de sucesso do comando
+      const successText = `✅ <b>Elemental Processado com Sucesso!</b>\n\n` +
+                          `• <b>Personagem:</b> ${sprite.name}\n` +
+                          `• <b>Categoria:</b> ${category.name}\n` +
+                          `• <b>Temporada:</b> ${currentSeason ? currentSeason.name : 'Nenhuma'}\n\n` +
+                          `💾 <b>Caminho Salvo no BD:</b> <code>${finalRelativePath}</code>\n\n` +
+                          `<i>O card foi gerado e salvo em disco.</i>`;
 
       if (msgIdToEdit) {
          await ctx.telegram.editMessageText(ctx.chat.id, msgIdToEdit, undefined, successText, { parse_mode: 'HTML' });

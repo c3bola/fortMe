@@ -3,6 +3,7 @@
 const { ensureUser, ensureBotGroup } = require('../../../utils/databaseUtilsMySQL');
 const catalogDb = require('../db/catalogDb');
 const socialDb = require('../db/socialDb');
+const collectionDb = require('../db/collectionDb'); // Importando o collectionDb para manipular a coleção
 const uiService = require('../services/uiService');
 
 // Gerenciador de estado em memória para as sessões de agradecimento múltiplo
@@ -20,7 +21,7 @@ module.exports = (bot) => {
 
       const repliedMsg = ctx.message?.reply_to_message;
       if (!repliedMsg) {
-        return ctx.reply('⚠️ Você precisa responder a uma mensagem da pessoa que te ajudou para usar este comando!\nExemplo: Responda a mensagem dela com <code>/agradecer Duck</code> ou <code>/agradecer vários</code>', { parse_mode: 'HTML', reply_to_message_id: replyId });
+        return ctx.reply('⚠️ Você precisa responder a uma mensagem da pessoa que te ajudou para usar este comando!\nExemplo: Responda a mensagem dela com <code>/agradecer</code>', { parse_mode: 'HTML', reply_to_message_id: replyId });
       }
 
       const helperId = repliedMsg.from.id.toString();
@@ -39,114 +40,31 @@ module.exports = (bot) => {
       await ensureUser(helperId, 1, { first_name: repliedMsg.from.first_name, username: repliedMsg.from.username });
       await ensureBotGroup(groupId, ctx.chat.title || 'Grupo');
 
-      const args = ctx.message.text.split(/\s+/).slice(1).join(' ').trim().toLowerCase();
-      const isMulti = args === 'vários' || args === 'varios' || args === 'múltiplos' || args === 'multiplos';
-
       // ==========================================
-      // FLUXO 1: AGRADECIMENTO MÚLTIPLO
+      // FLUXO ÚNICO: AGRADECIMENTO COM MENU
+      // Ignora parâmetros e exibe os botões
       // ==========================================
-      if (isMulti) {
-        // Inicializa a sessão para este usuário
-        multiThanksSessions.set(helpedId, {
-          helperId,
-          helperName: repliedMsg.from.first_name,
-          helperUsername: repliedMsg.from.username,
-          groupId,
-          selectedVariants: new Set()
-        });
+      
+      // Inicializa a sessão para este usuário
+      multiThanksSessions.set(helpedId, {
+        helperId,
+        helperName: repliedMsg.from.first_name,
+        helperUsername: repliedMsg.from.username,
+        groupId,
+        selectedVariants: new Set()
+      });
 
-        return await renderMultiCategoryMenu(ctx, helpedId, true, replyId);
-      }
-
-      // ==========================================
-      // FLUXO 2: AGRADECIMENTO ÚNICO (ORIGINAL)
-      // ==========================================
-      let variantId = null;
-      let spriteName = '';
-      let targetCategoryName = '';
-
-      if (args) {
-        const categories = await catalogDb.getElementalCategories();
-        let spriteNameInput = args;
-        let targetCategory = null;
-
-        for (const cat of categories) {
-          const catCode = cat.code.toLowerCase();
-          const catName = cat.name.toLowerCase();
-          const regexCode = new RegExp(`\\s+${catCode}$`, 'i');
-          const regexName = new RegExp(`\\s+${catName}$`, 'i');
-
-          if (regexCode.test(spriteNameInput)) {
-            spriteNameInput = spriteNameInput.replace(regexCode, '').trim();
-            targetCategory = cat;
-            break;
-          } else if (regexName.test(spriteNameInput)) {
-            spriteNameInput = spriteNameInput.replace(regexName, '').trim();
-            targetCategory = cat;
-            break;
-          }
-        }
-
-        const sprites = await catalogDb.getSpritesByName(spriteNameInput);
-
-        if (sprites.length === 0) {
-          return ctx.reply(`🔍 Nenhum sprite encontrado com o nome "<b>${spriteNameInput}</b>".\nVerifique o nome correto ou use apenas <code>/agradecer</code> para um agradecimento geral.`, { parse_mode: 'HTML', reply_to_message_id: replyId });
-        }
-
-        const variants = await catalogDb.getVariantsBySpriteId(sprites[0].id_elemental_sprite);
-        
-        if (variants.length > 0) {
-          if (targetCategory) {
-            const variantMatch = variants.find(v => v.fk_id_category === targetCategory.id_elemental_category);
-            if (variantMatch) {
-              variantId = variantMatch.id_elemental_variant;
-              spriteName = sprites[0].name;
-              targetCategoryName = targetCategory.name;
-            } else {
-              variantId = variants[0].id_elemental_variant;
-              spriteName = sprites[0].name;
-            }
-          } else {
-            variantId = variants[0].id_elemental_variant;
-            spriteName = sprites[0].name;
-          }
-        }
-      }
-
-      await socialDb.recordHelp(helperId, helpedId, groupId, variantId);
-
-      const helperConfig = await socialDb.getUserElementalConfig(helperId);
-      const helperFirstName = repliedMsg.from.first_name;
-
-      let mention = helperFirstName;
-      if (helperConfig.allow_group_mention) {
-        mention = repliedMsg.from.username
-          ? `@${repliedMsg.from.username}`
-          : `<a href="tg://user?id=${helperId}">${helperFirstName}</a>`;
-      } else {
-        mention = `<b>${helperFirstName}</b>`;
-      }
-
-      let text = `🎉 <b>Agradecimento Registrado!</b>\n\n`;
-      if (spriteName) {
-        const fullSpriteDisplayName = targetCategoryName ? `${spriteName} ${targetCategoryName}` : spriteName;
-        text += `${ctx.from.first_name} registrou que conseguiu o sprite <b>${fullSpriteDisplayName}</b> com a ajuda de ${mention}.\n\n`;
-      } else {
-        text += `${ctx.from.first_name} registrou um agradecimento pela ajuda de ${mention}.\n\n`;
-      }
-      text += `Obrigado por fortalecer a comunidade! 🛡️`;
-
-      return ctx.reply(text, { parse_mode: 'HTML', reply_to_message_id: replyId });
+      return await renderMultiCategoryMenu(ctx, helpedId, true, replyId);
 
     } catch (error) {
       console.error('[ERROR] /agradecer:', error.message);
-      await ctx.reply('❌ Erro ao registrar o agradecimento. Tente novamente mais tarde.', { reply_to_message_id: replyId });
+      await ctx.reply('❌ Erro ao inicializar o agradecimento. Tente novamente mais tarde.', { reply_to_message_id: replyId });
     }
   });
 
 
   // =========================================================================
-  // ACTIONS DO FLUXO MULTIPLO
+  // ACTIONS DO FLUXO DO MENU MULTIPLO
   // =========================================================================
 
   async function renderMultiCategoryMenu(ctx, userId, isNew, replyId = null) {
@@ -164,7 +82,7 @@ module.exports = (bot) => {
     inline_keyboard.push([{ text: `✅ Encerrar (${count} selecionados)`, callback_data: `el_agr_end_${userId}` }]);
     inline_keyboard.push([{ text: '❌ Cancelar', callback_data: `el_agr_cancel_${userId}` }]);
 
-    const text = `🤝 <b>Agradecimento Múltiplo para ${session.helperName}</b>\n\nEscolha a categoria dos elementais que você recebeu:`;
+    const text = `🤝 <b>Agradecimento para ${session.helperName}</b>\n\nEscolha a categoria dos elementais que você recebeu:`;
 
     if (isNew) {
       return ctx.reply(text, { parse_mode: 'HTML', reply_markup: { inline_keyboard }, reply_to_message_id: replyId });
@@ -230,10 +148,6 @@ module.exports = (bot) => {
     ctx.match[1] = categoryId; 
     ctx.match[2] = userId;
     
-    // Hack rápido para reaproveitar a action da categoria
-    const payload = { match: [null, categoryId, userId], from: ctx.from, answerCbQuery: ctx.answerCbQuery, editMessageText: ctx.editMessageText };
-    const categoryLogic = bot.action.handlers ? bot.action.handlers.find(h => h.trigger.toString() === '/^el_agr_cat_(\\d+)_(\\d+)$/') : null;
-    
     try {
       const [category, variants] = await Promise.all([
         catalogDb.getCategoryByCode((await catalogDb.getElementalCategories()).find(c => c.id_elemental_category === categoryId).code),
@@ -266,7 +180,7 @@ module.exports = (bot) => {
     const userId = ctx.match[1];
     if (ctx.from.id.toString() !== userId) return ctx.answerCbQuery('⚠️ Este menu não é seu!', { show_alert: true });
     multiThanksSessions.delete(userId);
-    await ctx.answerCbQuery('Agradecimento múltiplo cancelado.');
+    await ctx.answerCbQuery('Agradecimento cancelado.');
     await ctx.deleteMessage().catch(()=>{});
   });
 
@@ -282,11 +196,25 @@ module.exports = (bot) => {
     }
 
     try {
-      await ctx.answerCbQuery('Registrando agradecimentos...');
+      await ctx.answerCbQuery('Registrando agradecimentos e atualizando sua coleção...');
       
       const variantIds = Array.from(session.selectedVariants);
+      
+      // 1. Registra os agradecimentos na tabela de logs sociais
       await socialDb.recordMultipleHelps(session.helperId, userId, session.groupId, variantIds);
 
+      // 2. Adiciona os elementais marcados na coleção do usuário que foi ajudado
+      let novosAdicionados = 0;
+      for (const vId of variantIds) {
+        // Verifica se o usuário já possui o elemental para não remover ao invés de adicionar usando a função de "toggle"
+        const jaPossui = await collectionDb.hasVariantInCollection(userId, vId);
+        if (!jaPossui) {
+          await collectionDb.toggleVariantInCollection(userId, vId);
+          novosAdicionados++;
+        }
+      }
+
+      // 3. Monta a mensagem final com menção usando a preferência do helper
       const helperConfig = await socialDb.getUserElementalConfig(session.helperId);
       let mention = session.helperName;
       if (helperConfig.allow_group_mention) {
@@ -295,14 +223,23 @@ module.exports = (bot) => {
         mention = `<b>${session.helperName}</b>`;
       }
 
-      const text = `🎉 <b>Agradecimento Registrado em Massa!</b>\n\n${ctx.from.first_name} registrou que conseguiu <b>${variantIds.length} sprites</b> com a ajuda de ${mention}.\n\nObrigado por fortalecer a comunidade! 🛡️`;
+      let text = `🎉 <b>Agradecimento Registrado!</b>\n\n`;
+      text += `${ctx.from.first_name} registrou que conseguiu <b>${variantIds.length} sprites</b> com a ajuda de ${mention}.\n\n`;
+      
+      if (novosAdicionados > 0) {
+        text += `🌟 <b>${novosAdicionados} novos elementais</b> foram adicionados automaticamente à coleção de ${ctx.from.first_name}!\n\n`;
+      } else {
+        text += `ℹ️ <i>Todos os elementais marcados já constavam na coleção de ${ctx.from.first_name}.</i>\n\n`;
+      }
+
+      text += `Obrigado por fortalecer a comunidade! 🛡️`;
       
       await ctx.editMessageText(text, { parse_mode: 'HTML' });
       multiThanksSessions.delete(userId);
 
     } catch (error) {
       console.error('[ERROR] el_agr_end:', error.message);
-      await ctx.answerCbQuery('❌ Erro ao registrar os agradecimentos.', { show_alert: true });
+      await ctx.answerCbQuery('❌ Erro ao registrar os agradecimentos e adicionar na coleção.', { show_alert: true });
     }
   });
 

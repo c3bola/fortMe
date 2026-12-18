@@ -77,9 +77,30 @@ async function toggleSeasonVariantStatus(variantId) {
   return newStatus;
 }
 
+// Busca todas as temporadas para a TELA 1
+async function getAllSeasonsAdmin() {
+  return await query(`
+    SELECT id_season, name, is_current 
+    FROM tb_elemental_season 
+    ORDER BY id_season DESC
+  `);
+}
+
+// Busca os detalhes de uma temporada específica para a TELA 2
+async function getSeasonById(seasonId) {
+  const result = await query(`
+    SELECT id_season, name, is_current 
+    FROM tb_elemental_season 
+    WHERE id_season = ?
+  `, [seasonId]);
+  return result.length > 0 ? result[0] : null;
+}
+
 module.exports = {
   addOrUpdateSeason,
   getCurrentSeason,
   linkVariantToSeason,
-  toggleSeasonVariantStatus
+  toggleSeasonVariantStatus,
+  getAllSeasonsAdmin,
+  getSeasonById
 };

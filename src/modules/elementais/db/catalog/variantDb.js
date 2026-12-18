@@ -123,8 +123,31 @@ async function toggleVariantStatus(variantId) {
   }
 }
 
+// Altera o status da carta na temporada (0 = Cofre, 1 = Na Temporada)
+async function setVariantSeasonStatus(seasonId, variantId, isActive) {
+  // O padrão ON DUPLICATE KEY UPDATE garante performance sem precisar de um SELECT prévio
+  await query(`
+    INSERT INTO tb_elemental_season_variant (fk_id_season, fk_id_variant, is_active)
+    VALUES (?, ?, ?)
+    ON DUPLICATE KEY UPDATE is_active = VALUES(is_active)
+  `, [seasonId, variantId, isActive ? 1 : 0]);
+}
+
+// Traz as variantes e verifica se estão ativas na temporada solicitada
+async function getVariantsBySpriteAndSeasonAdmin(spriteId, seasonId) {
+  return await query(`
+    SELECT v.id_elemental_variant, v.image, c.name AS cat_name, c.code AS cat_code,
+           COALESCE(sv.is_active, 0) AS in_season
+    FROM tb_elemental_variant v
+    JOIN tb_elemental_category c ON v.fk_id_category = c.id_elemental_category
+    LEFT JOIN tb_elemental_season_variant sv ON v.id_elemental_variant = sv.fk_id_variant AND sv.fk_id_season = ?
+    WHERE v.fk_id_sprite = ?
+    ORDER BY c.display_order ASC
+  `, [seasonId, spriteId]);
+}
+
 module.exports = {
   createVariant, getAllVariants, getVariantsByCategory, getVariantById, 
   getVariantsBySpriteId, getVariantsBySpriteIdAdmin, updateVariantImage, 
-  updateVariantCache, updateVariantData, toggleVariantStatus
+  updateVariantCache, updateVariantData, toggleVariantStatus, setVariantSeasonStatus, getVariantsBySpriteAndSeasonAdmin
 };

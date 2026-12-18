@@ -6,9 +6,19 @@ const collectionDb = require('../db/collectionDb');
 
 // ─── Emojis por categoria ─────────────────────────────────────────────────────
 const CATEGORY_EMOJI = {
-  basic: '⚪', gold: '🟡', candy: '🍬', galaxy: '🌌',
-  gem: '💎', holofoil: '✨', cube: '🟣', special: '⭐',
-  trapaceiro: '🃏',
+  'basico': '🟦',
+  'dourado': '👑',
+  'gelatina': '🍮',
+  'galaxia': '🌌',
+  'gema': '💎',
+  'metalizado': '⚙️',
+  'cubo': '🟪',
+  'especial': '✨',
+  'trapaceiro': '🃏',
+  'tempestade': '⛈️',
+  'hacker': '💻',
+  'cacador': '🎯',
+  'gout': '🎃' // Gostosuras ou Travessuras
 };
 
 function catEmoji(code) {
@@ -47,26 +57,42 @@ function chunkButtons(buttonsArray, columns = 2) {
 
 // ─── Helper de Envio Centralizado (PÚBLICO) ──────────────────────────────────
 async function sendDocumentOrPhoto(ctx, mosaicPath, replyOptions, isDocument, userId) {
+  const document = {
+    source: fs.createReadStream(mosaicPath),
+    filename: `colecao_${userId}.jpg`,
+  };
+
   try {
     if (isDocument) {
-      await ctx.replyWithDocument(
-        { source: fs.createReadStream(mosaicPath), filename: `colecao_${userId}.jpg` },
-        replyOptions
-      );
-    } else {
-      await ctx.replyWithPhoto(
-        { source: fs.createReadStream(mosaicPath) },
-        replyOptions
-      );
+      console.log('[MOSAICO] Enviando como documento.');
+      await ctx.replyWithDocument(document, replyOptions);
+      return;
     }
+
+    console.log('[MOSAICO] Enviando como foto.');
+    await ctx.replyWithPhoto(
+      { source: fs.createReadStream(mosaicPath) },
+      replyOptions
+    );
   } catch (error) {
     console.error('[ERRO] Falha ao enviar mosaico:', error.message);
-    // Tenta enviar novamente em caso de erro leve de stream
-    if (isDocument) {
-      await ctx.replyWithDocument({ source: fs.createReadStream(mosaicPath), filename: `colecao_${userId}.jpg` }, replyOptions);
-    } else {
-      await ctx.replyWithPhoto({ source: fs.createReadStream(mosaicPath) }, replyOptions);
+
+    // Se o Telegram rejeitar a foto (por exemplo, PHOTO_INVALID_DIMENSIONS),
+    // tenta enviar o mesmo arquivo como documento para preservar a resolução.
+    if (!isDocument) {
+      console.warn('[MOSAICO] Foto rejeitada. Tentando enviar como documento...');
+
+      await ctx.replyWithDocument(
+        {
+          source: fs.createReadStream(mosaicPath),
+          filename: `colecao_${userId}.jpg`,
+        },
+        replyOptions
+      );
+      return;
     }
+
+    throw error;
   }
 }
 

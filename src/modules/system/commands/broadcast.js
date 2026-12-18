@@ -8,7 +8,6 @@ module.exports = (bot) => {
   bot.command('broadcast', async (ctx) => {
     try {
       const userId = ctx.from.id;
-      const username = ctx.from.username || ctx.from.first_name;
       
       const adminStatus = await isAdmin(userId);
       if (!adminStatus) {
@@ -34,36 +33,18 @@ module.exports = (bot) => {
       let successCount = 0;
       let failureCount = 0;
       
-      // FOR COMPLETO E CORRIGIDO
+      // Loop de envio
       for (const group of groups) {
         try {
           if (repliedMsg) {
-            // Preparamos as opções base (legenda e modo HTML)
-            const options = { 
-              parse_mode: 'HTML',
-              caption: repliedMsg.caption || ''
-            };
-
-            // Adicionamos as entidades de formatação originais se existirem
-            if (repliedMsg.caption_entities) {
-              options.caption_entities = repliedMsg.caption_entities;
-            }
-            if (repliedMsg.entities) {
-              options.entities = repliedMsg.entities;
-            }
-
-            // Clona a mídia conforme o tipo
-            if (repliedMsg.photo) {
-              await bot.telegram.sendPhoto(group.group_id, repliedMsg.photo[repliedMsg.photo.length - 1].file_id, options);
-            } else if (repliedMsg.video) {
-              await bot.telegram.sendVideo(group.group_id, repliedMsg.video.file_id, options);
-            } else if (repliedMsg.document) {
-              await bot.telegram.sendDocument(group.group_id, repliedMsg.document.file_id, options);
-            } else if (repliedMsg.text) {
-              await bot.telegram.sendMessage(group.group_id, repliedMsg.text, options);
-            }
+            // Método nativo do Telegram: Clona QUALQUER tipo de mensagem com perfeição 1:1
+            await bot.telegram.copyMessage(
+              group.group_id,       // Chat de destino
+              ctx.chat.id,          // Chat de origem (onde você mandou o comando)
+              repliedMsg.message_id // O ID da mensagem que você respondeu
+            );
           } else {
-            // Envio de texto puro (quando não houve resposta de mensagem)
+            // Envio de texto puro (quando não houve resposta de mensagem, apenas texto no comando)
             await bot.telegram.sendMessage(
               group.group_id,
               `📢 <b>MENSAGEM DO ADMINISTRADOR</b>\n\n${messageText}`,
@@ -72,7 +53,7 @@ module.exports = (bot) => {
           }
           
           successCount++;
-          // Delay de segurança entre envios
+          // Delay de segurança para evitar o erro "Too Many Requests" (Rate Limit do Telegram)
           await new Promise(resolve => setTimeout(resolve, 200));
         } catch (error) {
           console.error(`[BROADCAST] Erro ao enviar para grupo ${group.group_id}:`, error.message);
@@ -80,13 +61,11 @@ module.exports = (bot) => {
         }
       }
       
-      await ctx.reply(`✅ Broadcast concluído! Sucesso: ${successCount} | Falhas: ${failureCount}`);
+      await ctx.reply(`✅ Broadcast concluído!\nSucesso: ${successCount}\nFalhas: ${failureCount}`);
       
     } catch (error) {
       console.error('[BROADCAST ERROR]', error);
-      ctx.reply('❌ Erro ao processar broadcast!');
+      ctx.reply('❌ Erro crítico ao processar o broadcast!');
     }
   });
-  
-  // ... (broadcast_history permanece igual)
 };
