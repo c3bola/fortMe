@@ -9,7 +9,7 @@
     "espacoEntreItens": 15,
     "espacoEntreLinhas": 35,
     "espacoGrid": 15,
-    "maxCols": 12,
+    "maxCols": 6,
     "intensidadeGradiente": 90,
     "paddingCartasEsq": 15,
     "paddingCartasDir": 20,
@@ -31,6 +31,18 @@
     "gout": {
       "gradientePainel": "#DF9112",
       "corBorda": "#F35637"
+    },
+    "pato": {
+      "gradientePainel": "#7330BD",
+      "corBorda": "#5D3BD3"
+    },
+    "amaldicoado": {
+      "gradientePainel": "#8BB894",
+      "corBorda": "#FDBC00"
+    },
+    "valioso": {
+      "gradientePainel": "#7F1318",
+      "corBorda": "#EA9765"
     }
   }
 }

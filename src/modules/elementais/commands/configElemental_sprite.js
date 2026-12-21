@@ -22,7 +22,7 @@ function buildKeyboard(seasonId, spriteId, variants) {
     ]);
   });
 
-  buttons.push([Markup.button.callback('🖼️ Atualizar Imagem', `cfg_update_img:${seasonId}:${spriteId}`)]);
+  // buttons.push([Markup.button.callback('🖼️ Atualizar Imagem', `cfg_update_img:${seasonId}:${spriteId}`)]);
   buttons.push([Markup.button.callback('⬅️ Voltar para Personagens', `cfg_season_sprites:${seasonId}`)]);
   buttons.push([Markup.button.callback('❌ Fechar', 'cfg_fechar_painel')]);
   
@@ -42,7 +42,7 @@ module.exports = (bot) => {
       const spriteName = await getSpriteNameById(spriteId);
       const variants = await getVariantsBySpriteAndSeasonAdmin(spriteId, seasonId);
 
-      const caption = `👾 *Gestor de Cofre: ${spriteName}*\n\nAltere o status das cartas. O painel será atualizado instantaneamente. Toque em "Atualizar Imagem" apenas para ver o resultado visual final.`;
+      const caption = `👾 *Gestor de Cofre: ${spriteName}*\n\nAltere o status das cartas. O painel será atualizado instantaneamente.`;
       const keyboard = buildKeyboard(seasonId, spriteId, variants);
 
       // Apaga a mensagem de texto anterior
